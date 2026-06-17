@@ -1,0 +1,950 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Fanta Mondiale 2026 · Roger World Cup</title>
+
+  <!-- PWA: icona schermata home -->
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+  <!-- Tailwind (CDN, niente compilazione) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React + Babel per leggere il JSX direttamente nel browser -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+  <!-- Client Supabase (il database condiviso) — build UMD a versione fissa -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.0/dist/umd/supabase.js"></script>
+
+  <style> html, body, #root { height: 100%; } body { background:#0f172a; } </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <!-- ============================================================= -->
+  <!-- CONFIGURAZIONE: incolla qui i tuoi 2 valori di Supabase.       -->
+  <!-- Li trovi nella guida (README) al passo 4.                      -->
+  <!-- ============================================================= -->
+  <script>
+    window.SUPABASE_URL  = "https://mpmetdbpekefzyohuxkh.supabase.co";
+    window.SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1wbWV0ZGJwZWtlZnp5b2h1eGtoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2NzM2OTQsImV4cCI6MjA5NzI0OTY5NH0.R03y1WYSg5lZRkQP-T7cS30ifQYmxJGBqKuSwtPC4yc";
+  </script>
+
+  <!-- mostra a schermo eventuali errori, così non resta tutto blu -->
+  <script>
+    function __showErr(msg) {
+      var r = document.getElementById("root");
+      if (!r || r.childElementCount > 0) return;
+      r.innerHTML =
+        '<div style="color:#fecaca;background:#1e293b;font:14px/1.5 system-ui,sans-serif;' +
+        'padding:20px;margin:16px;border:1px solid #ef4444;border-radius:12px;white-space:pre-wrap">' +
+        '⚠️ Qualcosa non è partito.\n\n' + msg + '</div>';
+    }
+    window.addEventListener("error", function (ev) {
+      __showErr((ev.message || ev.error || "errore") + "\n\n" + (ev.filename || "") + (ev.lineno ? ":" + ev.lineno : ""));
+    });
+    // se dopo 4s lo schermo è ancora vuoto, avvisa (di solito = CDN/connessione bloccata)
+    setTimeout(function () {
+      var miss = [];
+      if (!window.React) miss.push("React");
+      if (!window.supabase) miss.push("Supabase");
+      if (miss.length) __showErr("Non sono riuscite a caricarsi queste librerie da internet: " + miss.join(", ") +
+        ".\n\nControlla la connessione, oppure un antivirus/ad-blocker che blocca unpkg.com o jsdelivr.net.\nProva anche con un altro browser (Chrome o Edge).");
+    }, 4000);
+  </script>
+
+  <script type="text/babel" data-presets="react">
+  /* @jsxRuntime classic */
+  /* @jsx React.createElement */
+  const { useState, useEffect, useRef, useCallback } = React;
+
+  /* ---------------- config / costanti ---------------- */
+  const PLAYERS = ["Massimo", "Ruggero", "Valerio", "Stefano", "Silvio", "Riccardo"];
+  const EXACT_POINTS = 3;   // risultato esatto
+  const SIGN_POINTS  = 1;   // segno 1/X/2 corretto
+  const CHAMP_POINTS = 5;   // vincitore del Mondiale indovinato
+  const ME_KEY = "wc:me";   // chi sono (solo su questo telefono)
+
+  // confronto nomi squadra "morbido": minuscolo, senza spazi/emoji ai lati
+  const normTeam = (s) => String(s || "").trim().toLowerCase().replace(/^[^\p{L}]+/u, "").trim();
+  const sameTeam = (a, b) => !!a && !!b && normTeam(a) === normTeam(b);
+
+  const configured =
+    window.SUPABASE_URL && !window.SUPABASE_URL.startsWith("INCOLLA") &&
+    window.SUPABASE_ANON && !window.SUPABASE_ANON.startsWith("INCOLLA");
+
+  const sb = (configured && window.supabase)
+    ? window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON)
+    : null;
+
+  /* ---------------- icone (emoji, zero dipendenze) ---------------- */
+  const Ico = ({ e, className = "" }) => (
+    <span className={"leading-none " + className} aria-hidden>{e}</span>
+  );
+
+  /* ---------------- bandiere automatiche ---------------- */
+  const FLAGS = {
+    "italia":"🇮🇹","francia":"🇫🇷","germania":"🇩🇪","spagna":"🇪🇸","inghilterra":"🏴󠁧󠁢󠁥󠁮󠁧󠁿",
+    "scozia":"🏴󠁧󠁢󠁳󠁣󠁴󠁿","galles":"🏴󠁧󠁢󠁷󠁬󠁳󠁿","portogallo":"🇵🇹","brasile":"🇧🇷","argentina":"🇦🇷",
+    "belgio":"🇧🇪","paesi bassi":"🇳🇱","olanda":"🇳🇱","croazia":"🇭🇷","uruguay":"🇺🇾","messico":"🇲🇽",
+    "stati uniti":"🇺🇸","usa":"🇺🇸","canada":"🇨🇦","giappone":"🇯🇵","corea del sud":"🇰🇷","corea":"🇰🇷",
+    "australia":"🇦🇺","marocco":"🇲🇦","senegal":"🇸🇳","ghana":"🇬🇭","nigeria":"🇳🇬","camerun":"🇨🇲",
+    "egitto":"🇪🇬","algeria":"🇩🇿","tunisia":"🇹🇳","costa d'avorio":"🇨🇮","svizzera":"🇨🇭","polonia":"🇵🇱",
+    "danimarca":"🇩🇰","svezia":"🇸🇪","norvegia":"🇳🇴","austria":"🇦🇹","serbia":"🇷🇸","turchia":"🇹🇷",
+    "grecia":"🇬🇷","ucraina":"🇺🇦","colombia":"🇨🇴","cile":"🇨🇱","perù":"🇵🇪","peru":"🇵🇪","ecuador":"🇪🇨",
+    "paraguay":"🇵🇾","venezuela":"🇻🇪","iran":"🇮🇷","arabia saudita":"🇸🇦","qatar":"🇶🇦","cina":"🇨🇳",
+    "costa rica":"🇨🇷","panama":"🇵🇦","giamaica":"🇯🇲","nuova zelanda":"🇳🇿","sudafrica":"🇿🇦",
+    "congo":"🇨🇬","rd congo":"🇨🇩","capo verde":"🇨🇻","russia":"🇷🇺","irlanda":"🇮🇪",
+    "islanda":"🇮🇸","finlandia":"🇫🇮","slovenia":"🇸🇮","slovacchia":"🇸🇰","romania":"🇷🇴",
+    "ungheria":"🇭🇺","repubblica ceca":"🇨🇿","bolivia":"🇧🇴","mali":"🇲🇱","iraq":"🇮🇶",
+    "emirati arabi uniti":"🇦🇪","giordania":"🇯🇴","uzbekistan":"🇺🇿",
+  };
+  // emoji bandiera -> immagine (Twemoji): così le bandiere si vedono su QUALSIASI
+  // dispositivo, anche su Windows dove i browser non disegnano le emoji-bandiera.
+  function emojiToUrl(emoji) {
+    const cps = [...emoji].map((c) => c.codePointAt(0).toString(16)).filter((c) => c !== "fe0f");
+    return "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/" + cps.join("-") + ".png";
+  }
+  function Flag({ emoji }) {
+    if (!emoji) return null;
+    return (
+      <img src={emojiToUrl(emoji)} alt="" aria-hidden draggable="false"
+        className="inline-block w-[1.15em] h-[1.15em] align-[-0.18em] mr-1 rounded-[2px]"
+        onError={(e) => { e.currentTarget.style.display = "none"; }} />
+    );
+  }
+  // nome con bandiera (immagine), da usare nella UI
+  function TeamName({ name }) {
+    if (!name) return null;
+    const n = String(name).trim();
+    if (!n) return null;
+    if (n.codePointAt(0) > 0x2500) return <>{n}</>;   // l'utente ha già messo un'emoji
+    const f = FLAGS[n.toLowerCase()];
+    return <>{f && <Flag emoji={f} />}{n}</>;
+  }
+  // versione testuale (per i messaggi a comparsa)
+  function withFlag(name) {
+    if (!name) return "";
+    const n = String(name).trim();
+    if (!n) return "";
+    if (n.codePointAt(0) > 0x2500) return n;     // l'utente ha già messo un'emoji
+    const f = FLAGS[n.toLowerCase()];
+    return f ? `${f} ${n}` : n;
+  }
+
+  /* ---------------- logica punteggi ---------------- */
+  const emptyPred = () => ({ h: "", a: "" });
+  const hasPred = (p) => p && p.h !== "" && p.a !== "" && p.h != null && p.a != null;
+  const outcome = (h, a) => (Number(h) > Number(a) ? "1" : Number(h) < Number(a) ? "2" : "X");
+  const isExact = (p, m) => m.settled && hasPred(p) && Number(p.h) === Number(m.fh) && Number(p.a) === Number(m.fa);
+  const isSign  = (p, m) => m.settled && hasPred(p) && !isExact(p, m) && outcome(p.h, p.a) === outcome(m.fh, m.fa);
+  function scoreFor(p, m) {
+    if (isExact(p, m)) return EXACT_POINTS;
+    if (isSign(p, m))  return SIGN_POINTS;
+    return 0;
+  }
+  function leaderboard(matches, preds, champs = {}, champion = "") {
+    const t = {};
+    PLAYERS.forEach((p) => (t[p] = { player: p, pts: 0, exact: 0, signs: 0, champ: false }));
+    matches.forEach((m) => {
+      if (!m.settled) return;
+      const mp = preds[m.id] || {};
+      PLAYERS.forEach((p) => {
+        const pr = mp[p];
+        if (isExact(pr, m)) { t[p].pts += EXACT_POINTS; t[p].exact += 1; }
+        else if (isSign(pr, m)) { t[p].pts += SIGN_POINTS; t[p].signs += 1; }
+      });
+    });
+    // +3 a chi ha indovinato la squadra campione (una volta dichiarato il vincitore)
+    if (champion) {
+      PLAYERS.forEach((p) => {
+        if (sameTeam(champs[p], champion)) { t[p].pts += CHAMP_POINTS; t[p].champ = true; }
+      });
+    }
+    return Object.values(t).sort((a, b) => b.pts - a.pts || b.exact - a.exact);
+  }
+
+  /* pronostici bloccati: partita chiusa oppure ora >= calcio d'inizio */
+  const isLocked = (m) => m.settled || (m.kickoff && new Date(m.kickoff).getTime() <= Date.now());
+
+  /* ============================== APP ============================== */
+  function App() {
+    const [tab, setTab] = useState("partite");
+    const [matches, setMatches] = useState([]);
+    const [preds, setPreds] = useState({});       // { matchId: { player: {h,a} } }
+    const [champs, setChamps] = useState({});      // { player: "Italia" }
+    const [champDraft, setChampDraft] = useState("");
+    const [champion, setChampion] = useState("");  // squadra campione effettiva
+    const [winnerDraft, setWinnerDraft] = useState("");
+    const [me, setMe] = useState("");
+    const [pinOK, setPinOK] = useState(false);     // PIN verificato in questa sessione
+    const [openId, setOpenId] = useState(null);
+    const [adding, setAdding] = useState(false);
+    const [form, setForm] = useState({ home: "", away: "", kickoff: "" });
+    const [drafts, setDrafts] = useState({});      // bozza del MIO pronostico per partita
+    const [finalDrafts, setFinalDrafts] = useState({});
+    const [loading, setLoading] = useState(true);
+    const [syncing, setSyncing] = useState(false);
+    const [notice, setNotice] = useState(null);
+
+    const flash = useCallback((n) => { setNotice(n); setTimeout(() => setNotice(null), 4500); }, []);
+
+    /* -------- carica tutto da Supabase -------- */
+    const load = useCallback(async () => {
+      if (!sb) { setLoading(false); return; }
+      setSyncing(true);
+      let ms, ps, cs, st, e1, e2, e3, e4;
+      try {
+        ({ data: ms, error: e1 } = await sb.from("matches").select("*").order("kickoff", { ascending: true, nullsFirst: false }));
+        ({ data: ps, error: e2 } = await sb.from("predictions").select("*"));
+        ({ data: cs, error: e3 } = await sb.from("champion_picks").select("*"));
+        ({ data: st, error: e4 } = await sb.from("settings").select("*").eq("key", "champion").maybeSingle());
+      } catch (ex) {
+        console.error("[FantaMondiale] eccezione durante il caricamento:", ex);
+        flash({ type: "err", text: "Impossibile contattare il database (vedi console F12)." });
+        setSyncing(false); setLoading(false); return;
+      }
+      if (e1 || e2 || e3 || e4) {
+        console.error("[FantaMondiale] errori query:", { matches: e1, predictions: e2, champion_picks: e3, settings: e4 });
+        const first = e1 || e2 || e3 || e4;
+        flash({ type: "err", text: "Errore database: " + (first.message || first.code || "sconosciuto") + " (dettagli in console F12)." });
+        setSyncing(false); setLoading(false); return;
+      }
+      const pm = {};
+      (ps || []).forEach((r) => {
+        pm[r.match_id] = pm[r.match_id] || {};
+        pm[r.match_id][r.player] = { h: r.h ?? "", a: r.a ?? "" };
+      });
+      const cm = {};
+      (cs || []).forEach((r) => { cm[r.player] = r.team || ""; });
+      const champ = st?.value || "";
+      setMatches(ms || []);
+      setPreds(pm);
+      setChamps(cm);
+      setChampion(champ);
+      setChampDraft((prev) => (prev !== "" ? prev : (me && cm[me]) || ""));
+      setWinnerDraft((prev) => (prev !== "" ? prev : champ));
+      // sincronizza le bozze del mio pronostico senza calpestare ciò che sto scrivendo
+      setDrafts((prev) => {
+        const next = { ...prev };
+        (ms || []).forEach((m) => {
+          if (next[m.id] && next[m.id].__editing) return;
+          const mine = (pm[m.id] && me && pm[m.id][me]) || emptyPred();
+          next[m.id] = { h: mine.h, a: mine.a };
+        });
+        return next;
+      });
+      setFinalDrafts((prev) => {
+        const next = { ...prev };
+        (ms || []).forEach((m) => { if (next[m.id] == null) next[m.id] = { h: m.fh ?? "", a: m.fa ?? "" }; });
+        return next;
+      });
+      setLoading(false);
+      setSyncing(false);
+    }, [me, flash]);
+
+    /* primo caricamento + identità salvata */
+    useEffect(() => {
+      const saved = localStorage.getItem(ME_KEY);
+      if (saved) setMe(saved);
+      load();
+    }, []); // eslint-disable-line
+
+    /* aggiornamenti in tempo reale + ricarica quando torni sull'app */
+    useEffect(() => {
+      if (!sb) return;
+      const ch = sb.channel("rt")
+        .on("postgres_changes", { event: "*", schema: "public", table: "matches" }, load)
+        .on("postgres_changes", { event: "*", schema: "public", table: "predictions" }, load)
+        .on("postgres_changes", { event: "*", schema: "public", table: "champion_picks" }, load)
+        .on("postgres_changes", { event: "*", schema: "public", table: "settings" }, load)
+        .subscribe();
+      const onFocus = () => { if (!document.hidden) load(); };
+      document.addEventListener("visibilitychange", onFocus);
+      return () => { sb.removeChannel(ch); document.removeEventListener("visibilitychange", onFocus); };
+    }, [load]);
+
+    const board = leaderboard(matches, preds, champs, champion);
+    const leader = board[0]?.pts > 0 ? board[0].player : null;
+
+    /* -------- identità + PIN (la "via di mezzo") -------- */
+    async function pickMe(name) {
+      if (!sb) return;
+      const { data } = await sb.from("players").select("*").eq("name", name).maybeSingle();
+      const stored = data?.pin || null;
+      if (!stored) {
+        const pin = (prompt(`Primo accesso di ${name}.\nScegli un PIN di 4 cifre (lo userai per i tuoi pronostici):`) || "").trim();
+        if (!/^\d{4}$/.test(pin)) { flash({ type: "err", text: "Il PIN deve essere di 4 cifre." }); return; }
+        const { error } = await sb.from("players").upsert({ name, pin });
+        if (error) { flash({ type: "err", text: "Non sono riuscito a salvare il PIN." }); return; }
+        confirmMe(name);
+        flash({ type: "ok", text: `PIN impostato. Ciao ${name}!` });
+      } else {
+        const pin = (prompt(`Ciao ${name}, inserisci il tuo PIN di 4 cifre:`) || "").trim();
+        if (pin !== stored) { flash({ type: "err", text: "PIN errato." }); return; }
+        confirmMe(name);
+      }
+    }
+    function confirmMe(name) {
+      setMe(name); setPinOK(true);
+      localStorage.setItem(ME_KEY, name);
+      load();
+    }
+
+    /* -------- partite -------- */
+    async function addMatch() {
+      if (!sb || !form.home.trim() || !form.away.trim()) return;
+      const row = {
+        home: form.home.trim(), away: form.away.trim(),
+        kickoff: form.kickoff ? new Date(form.kickoff).toISOString() : null,
+        fh: null, fa: null, settled: false,
+      };
+      const { data, error } = await sb.from("matches").insert(row).select().single();
+      if (error) { flash({ type: "err", text: "Errore nel salvare la partita." }); return; }
+      setForm({ home: "", away: "", kickoff: "" }); setAdding(false); setOpenId(data.id);
+      flash({ type: "ok", text: `Partita aggiunta: ${withFlag(data.home)} – ${withFlag(data.away)}` });
+      load();
+    }
+    async function removeMatch(mid) {
+      if (!sb || !confirm("Eliminare questa partita e i suoi pronostici?")) return;
+      await sb.from("predictions").delete().eq("match_id", mid);
+      await sb.from("matches").delete().eq("id", mid);
+      load();
+    }
+    async function updateKickoff(mid, iso) {
+      if (!sb) return false;
+      const { error } = await sb.from("matches").update({ kickoff: iso }).eq("id", mid);
+      if (error) { flash({ type: "err", text: "Errore nel salvare data/ora." }); return false; }
+      flash({ type: "ok", text: iso ? "Data e ora aggiornate." : "Orario rimosso." });
+      load();
+      return true;
+    }
+    async function settle(mid) {
+      if (!sb) return;
+      const fd = finalDrafts[mid] || {};
+      if (fd.h === "" || fd.a === "" || fd.h == null || fd.a == null) {
+        flash({ type: "err", text: "Scrivi prima il risultato finale nelle due caselle gialle." }); return;
+      }
+      const { error } = await sb.from("matches").update({ fh: Number(fd.h), fa: Number(fd.a), settled: true }).eq("id", mid);
+      if (error) { flash({ type: "err", text: "Errore nel confermare il risultato." }); return; }
+      flash({ type: "ok", text: "Risultato confermato. Classifica aggiornata." });
+      load();
+    }
+    async function reopen(mid) {
+      if (!sb) return;
+      await sb.from("matches").update({ settled: false }).eq("id", mid);
+      load();
+    }
+
+    /* -------- il MIO pronostico -------- */
+    function setDraft(mid, field, val) {
+      const v = val.replace(/[^0-9]/g, "").slice(0, 2);
+      setDrafts((d) => ({ ...d, [mid]: { ...d[mid], [field]: v, __editing: true } }));
+    }
+    async function saveMyPred(mid) {
+      if (!sb) return;
+      if (!me || !pinOK) { flash({ type: "err", text: "Prima scegli il tuo nome in alto e inserisci il PIN." }); return; }
+      const m = matches.find((x) => x.id === mid);
+      if (isLocked(m)) { flash({ type: "err", text: "Pronostici chiusi: la partita è già iniziata." }); return; }
+      const d = drafts[mid] || emptyPred();
+      if (d.h === "" || d.a === "") { flash({ type: "err", text: "Inserisci entrambi i numeri." }); return; }
+      const { error } = await sb.from("predictions").upsert({ match_id: mid, player: me, h: Number(d.h), a: Number(d.a) }, { onConflict: "match_id,player" });
+      if (error) { flash({ type: "err", text: "Errore nel salvare il pronostico." }); return; }
+      setDrafts((dd) => ({ ...dd, [mid]: { ...dd[mid], __editing: false } }));
+      flash({ type: "ok", text: "Pronostico salvato." });
+      load();
+    }
+    function setFinal(mid, field, val) {
+      const v = val.replace(/[^0-9]/g, "").slice(0, 2);
+      setFinalDrafts((f) => ({ ...f, [mid]: { ...f[mid], [field]: v } }));
+    }
+
+    /* -------- vincitore del Mondiale (un pronostico per partecipante) -------- */
+    async function saveChamp() {
+      if (!sb) return;
+      if (!me || !pinOK) { flash({ type: "err", text: "Prima scegli il tuo nome in alto e inserisci il PIN." }); return; }
+      if (champion) { flash({ type: "err", text: "Il campione è già stato dichiarato: non si può più cambiare la scelta." }); return; }
+      const team = champDraft.trim();
+      if (!team) { flash({ type: "err", text: "Scrivi il nome della squadra." }); return; }
+      const { error } = await sb.from("champion_picks").upsert({ player: me, team }, { onConflict: "player" });
+      if (error) { flash({ type: "err", text: "Errore nel salvare la scelta." }); return; }
+      flash({ type: "ok", text: `Hai scelto: ${withFlag(team)}` });
+      load();
+    }
+
+    /* -------- squadra campione effettiva (assegna i +5) -------- */
+    async function saveWinner() {
+      if (!sb) return;
+      const team = winnerDraft.trim();
+      if (!team) { flash({ type: "err", text: "Scrivi la squadra campione." }); return; }
+      if (!confirm(`Confermi che il Mondiale l'ha vinto ${team}?\nVerranno assegnati +${CHAMP_POINTS} a chi l'aveva indovinata.`)) return;
+      const { error } = await sb.from("settings").upsert({ key: "champion", value: team }, { onConflict: "key" });
+      if (error) { flash({ type: "err", text: "Errore nel salvare la squadra campione." }); return; }
+      flash({ type: "ok", text: `Campione: ${withFlag(team)}. Punti assegnati.` });
+      load();
+    }
+    async function clearWinner() {
+      if (!sb || !confirm("Azzerare la squadra campione? I +" + CHAMP_POINTS + " verranno tolti.")) return;
+      await sb.from("settings").delete().eq("key", "champion");
+      setWinnerDraft("");
+      flash({ type: "ok", text: "Squadra campione azzerata." });
+      load();
+    }
+
+    /* -------- schermate speciali -------- */
+    if (!configured) return <NotConfigured />;
+    if (loading) return (
+      <div className="min-h-screen bg-slate-900 text-slate-300 flex items-center justify-center">
+        <Ico e="🔄" className="animate-spin mr-2" /> Caricamento…
+      </div>
+    );
+
+    return (
+      <div className="min-h-screen bg-gradient-to-b from-slate-900 to-slate-950 text-slate-100 font-sans">
+        <header className="sticky top-0 z-20 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 pt-3 pb-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="text-2xl leading-none" aria-hidden>🏆⚽🍺</span>
+              <div>
+                <h1 className="text-base font-bold leading-tight tracking-tight">Fanta Mondiale 2026</h1>
+                <p className="text-[11px] text-amber-300/90 leading-tight font-medium">Roger World Cup</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {leader && (
+                <span className="text-[11px] bg-amber-400/10 text-amber-300 border border-amber-400/30 rounded-full px-2 py-1 flex items-center gap-1">
+                  <Ico e="🏆" /> {leader}
+                </span>
+              )}
+              <button onClick={load} className="p-2 rounded-lg bg-slate-800 active:bg-slate-700" aria-label="Aggiorna">
+                <Ico e="🔄" className={syncing ? "animate-spin inline-block" : "inline-block"} />
+              </button>
+            </div>
+          </div>
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-[11px] text-slate-400">Sei:</span>
+            <div className="flex gap-1 overflow-x-auto">
+              {PLAYERS.map((p) => (
+                <button key={p} onClick={() => pickMe(p)}
+                  className={`text-[12px] px-2.5 py-1 rounded-full whitespace-nowrap border transition flex items-center gap-1 ${
+                    me === p ? "bg-emerald-500 border-emerald-400 text-slate-900 font-semibold"
+                             : "bg-slate-800 border-slate-700 text-slate-300"}`}>
+                  {me === p && pinOK ? "✓ " : ""}{p}
+                </button>
+              ))}
+            </div>
+          </div>
+        </header>
+
+        <main className="px-3 pb-24 pt-3 max-w-md mx-auto">
+          {notice && (
+            <div className={`mb-3 rounded-lg px-3 py-2 text-sm border ${
+              notice.type === "ok" ? "bg-emerald-500/15 text-emerald-200 border-emerald-500/40"
+                                   : "bg-rose-500/15 text-rose-200 border-rose-500/40"}`}>
+              {notice.text}
+            </div>
+          )}
+          {tab === "partite" && (
+            <Partite {...{ matches, preds, drafts, finalDrafts, me, pinOK, openId, setOpenId,
+              adding, setAdding, form, setForm, addMatch, setDraft, saveMyPred, setFinal, settle, reopen, removeMatch, updateKickoff }} />
+          )}
+          {tab === "classifica" && <Classifica board={board} matches={matches} preds={preds} me={me} />}
+          {tab === "vincitore" && (
+            <Vincitore {...{ champs, champDraft, setChampDraft, me, pinOK, saveChamp,
+              champion, winnerDraft, setWinnerDraft, saveWinner, clearWinner }} />
+          )}
+          {tab === "regole" && <Regolamento />}
+        </main>
+
+        <nav className="fixed bottom-0 inset-x-0 z-20 bg-slate-900/95 backdrop-blur border-t border-slate-800 flex">
+          <TabBtn active={tab === "partite"}   onClick={() => setTab("partite")}   e="📅" label="Partite" />
+          <TabBtn active={tab === "classifica"}onClick={() => setTab("classifica")} e="📊" label="Classifica" />
+          <TabBtn active={tab === "vincitore"} onClick={() => setTab("vincitore")} e="🏆" label="Vincitore" />
+          <TabBtn active={tab === "regole"}    onClick={() => setTab("regole")}    e="📖" label="Regole" />
+        </nav>
+      </div>
+    );
+  }
+
+  function TabBtn({ active, onClick, e, label }) {
+    return (
+      <button onClick={onClick}
+        className={`flex-1 py-3 flex flex-col items-center gap-0.5 text-[11px] ${active ? "text-emerald-400" : "text-slate-500"}`}>
+        <Ico e={e} className="text-lg" />{label}
+      </button>
+    );
+  }
+
+  /* ----------------------------- PARTITE ------------------------------- */
+  function Partite(props) {
+    const { matches, adding, setAdding, form, setForm, addMatch, openId, setOpenId } = props;
+    return (
+      <>
+        <div className="mb-3">
+          {!adding ? (
+            <button onClick={() => setAdding(true)}
+              className="w-full bg-emerald-500 text-slate-900 font-semibold rounded-xl py-3 flex items-center justify-center gap-2 active:bg-emerald-600">
+              <Ico e="➕" /> Aggiungi partita
+            </button>
+          ) : (
+            <div className="bg-slate-800/70 border border-slate-700 rounded-xl p-3 space-y-2">
+              <p className="text-xs text-slate-400 font-medium">Nuova partita</p>
+              <div className="flex items-center gap-2">
+                <input value={form.home} onChange={(e) => setForm({ ...form, home: e.target.value })} placeholder="Casa"
+                  className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm outline-none focus:border-emerald-500" />
+                <span className="text-slate-500 text-sm">vs</span>
+                <input value={form.away} onChange={(e) => setForm({ ...form, away: e.target.value })} placeholder="Trasferta"
+                  className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm outline-none focus:border-emerald-500" />
+              </div>
+              <label className="block text-[11px] text-slate-400">Calcio d'inizio (i pronostici si bloccano a quest'ora)</label>
+              <input type="datetime-local" value={form.kickoff} onChange={(e) => setForm({ ...form, kickoff: e.target.value })}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm outline-none focus:border-emerald-500 text-slate-200" />
+              {(form.home || form.away) && (
+                <p className="text-sm text-center text-slate-300 pt-1">
+                  {form.home ? <TeamName name={form.home} /> : "Casa"} <span className="text-slate-600 text-xs">vs</span> {form.away ? <TeamName name={form.away} /> : "Trasferta"}
+                </p>
+              )}
+              <p className="text-[10px] text-slate-500 text-center">Scrivi il nome della nazionale (es. Italia, Brasile): la bandiera si aggiunge da sola.</p>
+              <div className="flex gap-2 pt-1">
+                <button onClick={addMatch} className="flex-1 bg-emerald-500 text-slate-900 font-semibold rounded-lg py-2 text-sm active:bg-emerald-600">Aggiungi</button>
+                <button onClick={() => setAdding(false)} className="px-4 bg-slate-700 rounded-lg py-2 text-sm text-slate-200">Annulla</button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {matches.length === 0 && (
+          <div className="text-center text-slate-500 text-sm mt-10 px-6">Nessuna partita ancora. Aggiungi la prima per far partire i pronostici.</div>
+        )}
+
+        <div className="space-y-3">
+          {matches.map((m) => (
+            <MatchCard key={m.id} m={m} open={openId === m.id}
+              onToggle={() => setOpenId(openId === m.id ? null : m.id)} {...props} />
+          ))}
+        </div>
+      </>
+    );
+  }
+
+  function MatchCard(props) {
+    const { m, open, onToggle, drafts, preds, finalDrafts, me, pinOK,
+            setDraft, saveMyPred, setFinal, settle, reopen, removeMatch, updateKickoff } = props;
+    const [koEdit, setKoEdit] = useState(false);
+    const [koDraft, setKoDraft] = useState("");
+    const isoToLocal = (iso) => {
+      if (!iso) return "";
+      const d = new Date(iso), p = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+    };
+    const mp = preds[m.id] || {};
+    const locked = isLocked(m);
+    const exactNames = PLAYERS.filter((p) => isExact(mp[p], m));
+    const signNames  = PLAYERS.filter((p) => isSign(mp[p], m));
+    const fd = finalDrafts[m.id] || { h: "", a: "" };
+
+    return (
+      <div className="bg-slate-800/60 border border-slate-700 rounded-2xl overflow-hidden">
+        {/* orario + matita di modifica (fuori dal toggle, così la matita è cliccabile a parte) */}
+        <div className="flex items-center gap-1 px-4 pt-2.5">
+          <p className={`flex-1 text-[11px] flex items-center gap-1 font-semibold ${
+            m.settled ? "text-slate-400" : locked ? "text-rose-300" : "text-amber-300"}`}>
+            <Ico e="⏰" />
+            {m.kickoff ? (
+              <>
+                {new Date(m.kickoff).toLocaleString("it-IT", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                {!m.settled && <span className="font-normal">{locked ? " · 🔒 scommesse chiuse" : " · scommesse aperte"}</span>}
+              </>
+            ) : (
+              <span className="font-normal text-rose-300">⚠ orario da impostare</span>
+            )}
+          </p>
+          {!m.settled && (
+            <button onClick={() => { setKoDraft(isoToLocal(m.kickoff)); setKoEdit((v) => !v); }}
+              className="shrink-0 p-1.5 rounded-md text-slate-400 active:bg-slate-700" aria-label="Modifica data e ora">
+              <Ico e="✏️" />
+            </button>
+          )}
+        </div>
+
+        {koEdit && !m.settled && (
+          <div className="px-4 pb-1 pt-1 flex items-center gap-2">
+            <input type="datetime-local" value={koDraft} onChange={(e) => setKoDraft(e.target.value)}
+              className="flex-1 bg-slate-900 border border-amber-500/40 rounded-lg px-2 py-1.5 text-xs outline-none focus:border-amber-400 text-slate-200" />
+            <button onClick={async () => { const r = await updateKickoff(m.id, koDraft ? new Date(koDraft).toISOString() : null); if (r !== false) setKoEdit(false); }}
+              className="bg-amber-400 text-slate-900 font-semibold rounded-lg px-3 py-1.5 text-xs active:bg-amber-500">Salva</button>
+            <button onClick={() => setKoEdit(false)} className="text-xs text-slate-400 px-1">Annulla</button>
+          </div>
+        )}
+
+        <button onClick={onToggle} className="w-full px-4 pb-3 pt-1 text-left">
+          <div className="flex items-center gap-2 font-semibold">
+            <span className="truncate flex-1 text-right"><TeamName name={m.home} /></span>
+            <span className="tabular-nums text-amber-300 min-w-[44px] text-center bg-slate-900/70 rounded-md px-2 py-0.5">
+              {m.settled ? `${m.fh}–${m.fa}` : "–"}
+            </span>
+            <span className="truncate flex-1"><TeamName name={m.away} /></span>
+          </div>
+          {m.settled && (
+            <div className="text-[11px] mt-1 text-slate-400 space-y-0.5">
+              {exactNames.length > 0 && <p>Esatto <span className="text-emerald-400 font-medium">{exactNames.join(", ")}</span> (+3)</p>}
+              {signNames.length > 0 && <p>Segno <span className="text-amber-300 font-medium">{signNames.join(", ")}</span> (+1)</p>}
+              {exactNames.length === 0 && signNames.length === 0 && <p>Nessun punto assegnato</p>}
+            </div>
+          )}
+        </button>
+
+        {open && (
+          <div className="px-3 pb-3 border-t border-slate-700/70">
+            <div className="mt-2 space-y-1.5">
+              {PLAYERS.map((p) => {
+                const committed = mp[p];
+                const exact = isExact(committed, m), sign = isSign(committed, m);
+                const wrong = m.settled && hasPred(committed) && !exact && !sign;
+                const mine = me === p;
+                const rowCls = !m.settled ? (mine ? "bg-slate-900/60 border-emerald-700/50" : "bg-slate-900/40 border-slate-800")
+                  : exact ? "bg-emerald-500/15 border-emerald-500/50"
+                  : sign  ? "bg-amber-400/15 border-amber-400/50"
+                  : wrong ? "bg-rose-500/15 border-rose-500/50" : "bg-slate-900/40 border-slate-800";
+                const pts = m.settled ? scoreFor(committed, m) : 0;
+                // prima della chiusura nascondo i pronostici altrui
+                const reveal = locked || mine;
+                const d = drafts[m.id] || emptyPred();
+
+                return (
+                  <div key={p} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${rowCls}`}>
+                    <span className={`flex-1 text-sm truncate ${mine ? "font-bold text-emerald-300" : "text-slate-200"}`}>
+                      {p}{mine && <span className="text-[10px] ml-1 text-emerald-400">(tu)</span>}
+                    </span>
+
+                    {m.settled ? (
+                      <div className="flex items-center gap-2">
+                        <span className="tabular-nums text-sm font-semibold w-12 text-center">{hasPred(committed) ? `${committed.h}–${committed.a}` : "—"}</span>
+                        <span className={`tabular-nums text-[11px] font-bold w-8 text-right ${pts === 3 ? "text-emerald-400" : pts === 1 ? "text-amber-300" : "text-slate-500"}`}>+{pts}</span>
+                      </div>
+                    ) : mine && pinOK && !locked ? (
+                      <div className="flex items-center gap-1">
+                        <input inputMode="numeric" value={d.h} onChange={(e) => setDraft(m.id, "h", e.target.value)}
+                          className="w-10 h-9 text-center tabular-nums bg-slate-800 border border-slate-600 rounded-md outline-none focus:border-emerald-500" />
+                        <span className="text-slate-500 text-xs">–</span>
+                        <input inputMode="numeric" value={d.a} onChange={(e) => setDraft(m.id, "a", e.target.value)}
+                          className="w-10 h-9 text-center tabular-nums bg-slate-800 border border-slate-600 rounded-md outline-none focus:border-emerald-500" />
+                      </div>
+                    ) : (
+                      <span className="tabular-nums text-sm font-semibold w-14 text-center text-slate-300">
+                        {reveal ? (hasPred(committed) ? `${committed.h}–${committed.a}` : "—") : (hasPred(committed) ? "🔒" : "—")}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {!m.settled && me && pinOK && !locked && (
+              <button onClick={() => saveMyPred(m.id)}
+                className="mt-2 w-full text-sm bg-emerald-600 text-white rounded-lg py-2 flex items-center justify-center gap-1.5 active:bg-emerald-700">
+                <Ico e="💾" /> Salva il mio pronostico
+              </button>
+            )}
+            {!m.settled && (!me || !pinOK) && (
+              <p className="mt-2 text-[11px] text-amber-300/90 text-center">Scegli il tuo nome in alto e inserisci il PIN per scrivere il tuo pronostico.</p>
+            )}
+            {!m.settled && locked && (
+              <p className="mt-2 text-[11px] text-rose-300/90 text-center">🔒 Pronostici chiusi: la partita è iniziata. Ora sono visibili a tutti.</p>
+            )}
+
+            <div className="mt-3 pt-3 border-t border-slate-700/70">
+              {!m.settled ? (
+                <>
+                  <p className="text-[11px] text-slate-400 mb-1.5">Risultato finale</p>
+                  <div className="flex items-center gap-2">
+                    <input inputMode="numeric" value={fd.h} onChange={(e) => setFinal(m.id, "h", e.target.value)} placeholder="0"
+                      className="w-12 h-10 text-center tabular-nums bg-slate-900 border border-amber-500/40 rounded-lg outline-none focus:border-amber-400" />
+                    <span className="text-slate-500">–</span>
+                    <input inputMode="numeric" value={fd.a} onChange={(e) => setFinal(m.id, "a", e.target.value)} placeholder="0"
+                      className="w-12 h-10 text-center tabular-nums bg-slate-900 border border-amber-500/40 rounded-lg outline-none focus:border-amber-400" />
+                    <button onClick={() => settle(m.id)} className="flex-1 h-10 bg-amber-400 text-slate-900 font-semibold rounded-lg text-sm active:bg-amber-500">Conferma risultato</button>
+                  </div>
+                </>
+              ) : (
+                <div className="flex gap-2">
+                  <button onClick={() => reopen(m.id)} className="flex-1 text-sm bg-slate-700 rounded-lg py-2 flex items-center justify-center gap-1.5 active:bg-slate-600">
+                    <Ico e="✏️" /> Modifica risultato
+                  </button>
+                  <button onClick={() => removeMatch(m.id)} className="px-3 text-sm bg-rose-500/15 text-rose-300 border border-rose-500/40 rounded-lg py-2"><Ico e="🗑️" /></button>
+                </div>
+              )}
+              {!m.settled && (
+                <button onClick={() => removeMatch(m.id)} className="mt-2 w-full text-[11px] text-slate-500 flex items-center justify-center gap-1 py-1">
+                  <Ico e="🗑️" /> Elimina partita
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* ---------------------------- CLASSIFICA ----------------------------- */
+  function Classifica({ board, matches, preds, me }) {
+    const played = matches.filter((m) => m.settled).length;
+    // tabellone: partite più recenti in alto
+    const rows = [...matches].sort((a, b) => {
+      const ka = a.kickoff ? new Date(a.kickoff).getTime() : 0;
+      const kb = b.kickoff ? new Date(b.kickoff).getTime() : 0;
+      return kb - ka;
+    });
+    return (
+      <div>
+        <div className="flex items-baseline justify-between mb-3">
+          <h2 className="text-lg font-bold">Classifica generale</h2>
+          <span className="text-[11px] text-slate-400">{played} partite chiuse</span>
+        </div>
+        <div className="space-y-2">
+          {board.map((r, i) => (
+            <div key={r.player} className={`flex items-center gap-3 rounded-xl border px-3 py-3 ${i === 0 && r.pts > 0 ? "bg-amber-400/10 border-amber-400/40" : "bg-slate-800/60 border-slate-700"}`}>
+              <span className={`w-6 text-center font-bold tabular-nums ${i === 0 && r.pts > 0 ? "text-amber-300" : "text-slate-400"}`}>{i + 1}</span>
+              <span className="flex-1 font-semibold flex items-center gap-1.5">{r.player}{i === 0 && r.pts > 0 && <Ico e="🏆" />}{r.champ && <span className="text-[10px] bg-amber-400/15 text-amber-300 border border-amber-400/30 rounded px-1">🥇+{CHAMP_POINTS}</span>}</span>
+              <span className="text-[11px] text-slate-400 text-right leading-tight">
+                <span className="text-emerald-400">{r.exact}</span> esatti<br /><span className="text-amber-300">{r.signs}</span> segni
+              </span>
+              <span className="tabular-nums text-xl font-bold w-12 text-right text-emerald-400">{r.pts}</span>
+            </div>
+          ))}
+        </div>
+        <p className="text-[11px] text-slate-500 mt-4 text-center leading-relaxed">+3 per il risultato esatto, +1 per il segno 1/X/2 corretto. La classifica si aggiorna appena confermi il risultato di una partita.</p>
+
+        {/* ---------- TABELLONE: storico partite × giocatori ---------- */}
+        <div className="mt-8">
+          <div className="flex items-baseline justify-between mb-2">
+            <h2 className="text-lg font-bold">Tabellone</h2>
+            <span className="text-[11px] text-slate-400">{matches.length} partite</span>
+          </div>
+          {matches.length === 0 ? (
+            <p className="text-center text-slate-500 text-sm py-6">Ancora nessuna partita.</p>
+          ) : (
+            <div className="overflow-x-auto -mx-1 pb-1 rounded-xl border border-slate-700">
+              <table className="w-full border-collapse text-[11px]">
+                <thead>
+                  <tr className="bg-slate-800/80">
+                    <th className="sticky left-0 z-10 bg-slate-800 text-left px-2 py-2 text-slate-300 font-semibold">Partita</th>
+                    {PLAYERS.map((p) => (
+                      <th key={p} className={`px-1.5 py-2 font-semibold ${me === p ? "text-emerald-300" : "text-slate-300"}`}>{p}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((m) => {
+                    const mp = preds[m.id] || {};
+                    const locked = isLocked(m);
+                    return (
+                      <tr key={m.id} className="border-t border-slate-800">
+                        <td className="sticky left-0 z-10 bg-slate-900 px-2 py-2 whitespace-nowrap">
+                          <div className="flex items-center gap-1">
+                            <Flag emoji={FLAGS[String(m.home).toLowerCase()]} />
+                            <span className="tabular-nums font-bold text-amber-300">{m.settled ? `${m.fh}–${m.fa}` : "–"}</span>
+                            <Flag emoji={FLAGS[String(m.away).toLowerCase()]} />
+                          </div>
+                          {m.kickoff && (
+                            <div className="text-[9px] text-slate-500">{new Date(m.kickoff).toLocaleDateString("it-IT", { day: "numeric", month: "short" })}</div>
+                          )}
+                        </td>
+                        {PLAYERS.map((p) => {
+                          const pr = mp[p];
+                          const reveal = locked || me === p;
+                          let cls = "text-slate-400", txt = "—";
+                          if (hasPred(pr)) {
+                            if (!reveal) { txt = "🔒"; }
+                            else {
+                              txt = `${pr.h}–${pr.a}`;
+                              if (m.settled) {
+                                if (isExact(pr, m)) cls = "bg-emerald-700 text-white font-bold";
+                                else if (isSign(pr, m)) cls = "bg-emerald-500/35 text-emerald-50";
+                                else cls = "bg-rose-500/25 text-rose-100";
+                              } else {
+                                cls = "text-slate-200";
+                              }
+                            }
+                          }
+                          return <td key={p} className={`px-1.5 py-2 text-center tabular-nums whitespace-nowrap ${cls}`}>{txt}</td>;
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="mt-3 text-[11px] text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+            <span className="flex items-center gap-1"><span className="inline-block w-3 h-3 rounded-sm bg-emerald-700" /> esatto (+3)</span>
+            <span className="flex items-center gap-1"><span className="inline-block w-3 h-3 rounded-sm bg-emerald-500/40" /> segno (+1)</span>
+            <span className="flex items-center gap-1"><span className="inline-block w-3 h-3 rounded-sm bg-rose-500/30" /> sbagliato (0)</span>
+            <span>🔒 nascosto fino al via</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------------------------- VINCITORE ------------------------------ */
+  function Vincitore({ champs, champDraft, setChampDraft, me, pinOK, saveChamp,
+                       champion, winnerDraft, setWinnerDraft, saveWinner, clearWinner }) {
+    const iPicked = !!(me && champs[me]);            // ho già scelto?
+    const canEdit = me && pinOK;
+    const decided = !!champion;                      // il campione è stato dichiarato?
+    return (
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-lg font-bold flex items-center gap-2"><Ico e="🏆" /> Vincitore del Mondiale</h2>
+          <p className="text-xs text-slate-400 mt-0.5">Ogni partecipante indica la squadra che alzerà la coppa. Indovinarla vale <b className="text-amber-300">+{CHAMP_POINTS}</b>.</p>
+        </div>
+
+        {/* la mia scelta */}
+        <section className="bg-slate-800/60 border border-slate-700 rounded-2xl p-4 space-y-2">
+          <p className="text-sm font-semibold text-slate-200">La tua scelta {me && <span className="text-emerald-400">({me})</span>}</p>
+          {decided ? (
+            <p className="text-[12px] text-slate-400">Il torneo è chiuso: il campione è già stato dichiarato, non si può più cambiare la scelta.</p>
+          ) : !canEdit ? (
+            <p className="text-[12px] text-amber-300/90">Scegli il tuo nome in alto e inserisci il PIN per indicare la tua squadra.</p>
+          ) : (
+            <>
+              <div className="flex items-center gap-2">
+                <input value={champDraft} onChange={(e) => setChampDraft(e.target.value)} placeholder="Es. Italia, Brasile…"
+                  className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm outline-none focus:border-emerald-500" />
+                <button onClick={saveChamp} className="bg-emerald-500 text-slate-900 font-semibold rounded-lg px-4 py-2 text-sm active:bg-emerald-600">Salva</button>
+              </div>
+              {champDraft.trim() && (
+                <p className="text-sm text-center text-slate-200 pt-1"><TeamName name={champDraft} /></p>
+              )}
+              <p className="text-[10px] text-slate-500">Puoi cambiarla quando vuoi. Le scelte degli altri restano nascoste (🔒) finché non salvi la tua.</p>
+            </>
+          )}
+        </section>
+
+        {/* tutte le scelte */}
+        <section className="space-y-2">
+          <p className="text-sm font-semibold text-slate-300">Le scelte di tutti</p>
+          {PLAYERS.map((p) => {
+            const mine = me === p;
+            const team = champs[p];
+            const reveal = mine || iPicked || decided; // a torneo chiuso tutte visibili
+            const right = decided && sameTeam(team, champion);
+            const cls = right ? "bg-emerald-500/15 border-emerald-500/50"
+                      : mine  ? "bg-slate-900/60 border-emerald-700/50"
+                              : "bg-slate-800/60 border-slate-700";
+            return (
+              <div key={p} className={`flex items-center gap-3 rounded-xl border px-3 py-3 ${cls}`}>
+                <span className={`flex-1 font-semibold ${mine ? "text-emerald-300" : "text-slate-200"}`}>{p}{mine && <span className="text-[10px] ml-1 text-emerald-400">(tu)</span>}</span>
+                {right && <span className="text-[11px] font-bold text-emerald-400">+{CHAMP_POINTS}</span>}
+                <span className="text-sm font-medium text-slate-100">
+                  {!team ? <span className="text-slate-500 italic">— non scelta</span>
+                         : reveal ? <TeamName name={team} /> : "🔒"}
+                </span>
+              </div>
+            );
+          })}
+        </section>
+
+        {/* squadra campione effettiva (assegna i punti) */}
+        <section className="bg-slate-800/60 border border-amber-500/30 rounded-2xl p-4 space-y-2">
+          <p className="text-sm font-semibold text-amber-300 flex items-center gap-2"><Ico e="🥇" /> Squadra campione (risultato)</p>
+          {decided ? (
+            <>
+              <p className="text-center text-base font-bold text-amber-200 py-1"><TeamName name={champion} /></p>
+              <button onClick={clearWinner} className="w-full text-[12px] text-slate-400 underline">Azzera / correggi</button>
+            </>
+          ) : (
+            <>
+              <p className="text-[11px] text-slate-400">A Mondiale finito, scrivi qui chi ha vinto: a chi l'aveva indovinata vengono assegnati <b className="text-amber-300">+{CHAMP_POINTS}</b> in classifica.</p>
+              <div className="flex items-center gap-2">
+                <input value={winnerDraft} onChange={(e) => setWinnerDraft(e.target.value)} placeholder="Squadra campione"
+                  className="flex-1 bg-slate-900 border border-amber-500/40 rounded-lg px-3 py-2 text-sm outline-none focus:border-amber-400" />
+                <button onClick={saveWinner} className="bg-amber-400 text-slate-900 font-semibold rounded-lg px-4 py-2 text-sm active:bg-amber-500">Conferma</button>
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  /* ---------------------------- REGOLAMENTO ---------------------------- */
+  function Step({ n, title, children }) {
+    return (
+      <div className="flex gap-3">
+        <span className="shrink-0 w-7 h-7 rounded-full bg-emerald-500 text-slate-900 font-bold text-sm flex items-center justify-center tabular-nums">{n}</span>
+        <div className="flex-1 pb-1">
+          <p className="font-semibold text-slate-100 mb-0.5">{title}</p>
+          <div className="text-sm text-slate-300 leading-relaxed space-y-1">{children}</div>
+        </div>
+      </div>
+    );
+  }
+  function Regolamento() {
+    return (
+      <div className="space-y-5">
+        <div>
+          <h2 className="text-lg font-bold flex items-center gap-2"><Ico e="📖" /> Regolamento</h2>
+          <p className="text-xs text-slate-400 mt-0.5">Come funziona il gioco, dall'inserimento della partita all'assegnazione dei punti.</p>
+        </div>
+        <section className="bg-slate-800/60 border border-slate-700 rounded-2xl p-4">
+          <p className="text-sm font-semibold mb-3 text-slate-200">Come si fanno i punti</p>
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-3 py-2">
+              <span className="tabular-nums text-lg font-bold text-emerald-400 w-9">+3</span>
+              <span className="text-sm text-slate-200"><b>Risultato esatto</b> — hai indovinato i gol di entrambe le squadre (es. pronostico 2–1, finale 2–1).</span>
+            </div>
+            <div className="flex items-center gap-3 rounded-lg border border-amber-400/50 bg-amber-400/15 px-3 py-2">
+              <span className="tabular-nums text-lg font-bold text-amber-300 w-9">+1</span>
+              <span className="text-sm text-slate-200"><b>Segno giusto (1/X/2)</b> — hai azzeccato chi vince o il pareggio, ma non il risultato esatto.</span>
+            </div>
+            <div className="flex items-center gap-3 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-2">
+              <span className="tabular-nums text-lg font-bold text-amber-300 w-9">+5</span>
+              <span className="text-sm text-slate-200"><b>Vincitore del Mondiale</b> — hai indovinato la squadra che alza la coppa (tab <b>Vincitore</b>). Assegnati a torneo finito.</span>
+            </div>
+            <div className="flex items-center gap-3 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-2">
+              <span className="tabular-nums text-lg font-bold text-rose-300 w-9">0</span>
+              <span className="text-sm text-slate-200"><b>Sbagliato</b> — segno e risultato errati.</span>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-3 leading-relaxed">I punti delle partite non si sommano: il risultato esatto vale 3 (non 3+1). Chi non inserisce il pronostico prende 0. I +5 del vincitore si aggiungono al totale.</p>
+        </section>
+        <section className="bg-slate-800/60 border border-slate-700 rounded-2xl p-4 space-y-4">
+          <p className="text-sm font-semibold text-slate-200">I passaggi, uno per uno</p>
+          <Step n={1} title="Scegli chi sei e metti il PIN">In alto tocca il tuo nome. La prima volta scegli un <b>PIN di 4 cifre</b>; le volte dopo lo inserisci per confermare. Solo tu puoi scrivere i tuoi pronostici.</Step>
+          <Step n={2} title="Aggiungi la partita">Nel tab <b>Partite</b> tocca <b>Aggiungi partita</b>: squadre + <b>calcio d'inizio</b>. A quell'ora i pronostici si bloccano da soli.</Step>
+          <Step n={3} title="Inserisci il tuo pronostico">Apri la partita, scrivi i tuoi due numeri e tocca <b>Salva il mio pronostico</b>. Prima del fischio d'inizio i pronostici degli altri sono nascosti (🔒).</Step>
+          <Step n={4} title="Inserisci il risultato finale">A fine gara scrivi il <b>risultato</b> nelle caselle gialle e tocca <b>Conferma risultato</b>.</Step>
+          <Step n={5} title="Punti automatici">Le righe si colorano: <span className="text-emerald-400 font-medium">verde</span> esatto (+3), <span className="text-amber-300 font-medium">giallo</span> segno (+1), <span className="text-rose-300 font-medium">rosso</span> sbagliato (0).</Step>
+          <Step n={6} title="Classifica">Nel tab <b>Classifica</b> vedi la graduatoria aggiornata in tempo reale.</Step>
+          <Step n={7} title="Vincitore del Mondiale (+5)">Nel tab <b>Vincitore</b> indica la squadra che secondo te alzerà la coppa. Le scelte degli altri restano nascoste (🔒) finché non salvi la tua. A Mondiale finito si scrive la <b>squadra campione</b>: chi l'aveva indovinata prende <b>+5</b> in classifica, in automatico.</Step>
+        </section>
+        <p className="text-[11px] text-slate-500 text-center leading-relaxed px-2">I dati sono condivisi tramite database: tutti quelli che aprono il link vedono le stesse partite e la stessa classifica, in tempo reale.</p>
+      </div>
+    );
+  }
+
+  /* --------- schermata se manca la configurazione Supabase --------- */
+  function NotConfigured() {
+    return (
+      <div className="min-h-screen bg-slate-900 text-slate-200 flex items-center justify-center p-6">
+        <div className="max-w-sm text-center space-y-3">
+          <div className="text-4xl">🛠️</div>
+          <h1 className="text-lg font-bold">Manca la configurazione</h1>
+          <p className="text-sm text-slate-400">Apri <code className="text-amber-300">index.html</code> e incolla il <b>Project URL</b> e l'<b>anon key</b> di Supabase nel blocco in alto (vedi la guida <code className="text-amber-300">README.md</code>, passo 4).</p>
+        </div>
+      </div>
+    );
+  }
+
+  ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
